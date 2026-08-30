@@ -17,8 +17,9 @@
 2. Скопіюйте `apps-script/Code.gs` і `apps-script/appsscript.json` у проєкт Apps Script.
 3. У `Project Settings > Script properties` додайте:
    - `RECIPIENT_EMAIL` — адреса отримувача.
-   - `OPENAI_API_KEY` — ключ OpenAI API.
-   - `OPENAI_MODEL` — необов'язково, за замовчуванням `gpt-4o-mini`.
+   - `DEEPSEEK_API_KEY` — ключ провайдера DeepSeek/OpenRouter.
+   - `DEEPSEEK_MODEL` — необов'язково, за замовчуванням `deepseek/deepseek-v4-flash:free`.
+   - `DEEPSEEK_BASE_URL` — необов'язково, за замовчуванням `https://openrouter.ai/api/v1`.
    - `TIMEZONE` — необов'язково, за замовчуванням `Europe/Kyiv`.
 4. Запустіть функцію `setup` один раз і надайте дозволи.
 5. Запустіть `runAgent` вручну для перевірки.
@@ -32,7 +33,7 @@
 ## Важливі обмеження
 
 - Аналіз залежить від якості RSS-анотацій і доступності повного тексту; агент не обходить paywall.
-- OpenAI API та квота Apps Script оплачуються окремо.
+- Доступність free-маршруту, ліміти та стабільність моделі залежать від провайдера OpenRouter; за потреби можна вказати інший OpenAI-сумісний endpoint.
 - Не зберігайте API-ключ у коді або таблиці.
 
 ## Локальна перевірка
