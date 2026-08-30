@@ -16,6 +16,8 @@ class ProjectTest(unittest.TestCase):
         for name in ("setup", "runAgent", "collectNews_", "analyze_", "sendReport_"):
             self.assertIn("function " + name, code)
         self.assertIn("deepseek/deepseek-v4-flash", code)
+        self.assertIn("RunLog", code)
+        self.assertIn("parseModelJson_", code)
 
 
 if __name__ == "__main__":

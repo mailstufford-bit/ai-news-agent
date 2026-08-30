@@ -1,4 +1,4 @@
-const SHEETS = { NEWS: 'News', ANALYSIS: 'Analysis', METRICS: 'Metrics' };
+const SHEETS = { NEWS: 'News', ANALYSIS: 'Analysis', METRICS: 'Metrics', LOG: 'RunLog' };
 const SOURCES = [
   ['Google AI', 'https://blog.google/technology/ai/rss/'],
   ['OpenAI', 'https://openai.com/news/rss.xml'],
@@ -14,6 +14,7 @@ function setup() {
   ensureSheet_(ss, SHEETS.NEWS, ['Collected At', 'Published At', 'Source', 'Title', 'URL', 'Description']);
   ensureSheet_(ss, SHEETS.ANALYSIS, ['Run At', 'Summary', 'Direction', 'Confidence', 'Risks', 'Watch Next', 'Raw JSON']);
   ensureSheet_(ss, SHEETS.METRICS, ['Run At', 'Theme', 'Score', 'Evidence']);
+  ensureSheet_(ss, SHEETS.LOG, ['Time', 'Stage', 'Status', 'Details']);
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   [8, 14, 20].forEach(hour => ScriptApp.newTrigger('runAgent').timeBased().atHour(hour).everyDays(1).create());
 }
@@ -21,14 +22,25 @@ function setup() {
 function runAgent() {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
+  const ss = SpreadsheetApp.getActive();
   try {
-    const ss = SpreadsheetApp.getActive();
+    ensureSheet_(ss, SHEETS.ANALYSIS, ['Run At', 'Summary', 'Direction', 'Confidence', 'Risks', 'Watch Next', 'Raw JSON']);
+    logRun_(ss, 'START', 'OK', 'Запуск агента');
     const fresh = collectNews_(ss);
-    if (!fresh.length) return;
+    logRun_(ss, 'COLLECT', 'OK', 'Нових матеріалів: ' + fresh.length);
+    if (!fresh.length) return logRun_(ss, 'FINISH', 'SKIP', 'Нових новин немає');
     const history = readHistory_(ss, 20);
+    logRun_(ss, 'HISTORY', 'OK', 'Попередніх випусків: ' + history.length);
     const analysis = analyze_(fresh, history);
+    logRun_(ss, 'ANALYZE', 'OK', 'DeepSeek повернув валідний аналіз');
     writeAnalysis_(ss, analysis);
+    logRun_(ss, 'WRITE', 'OK', 'Аналіз записано');
     sendReport_(analysis, fresh);
+    logRun_(ss, 'EMAIL', 'OK', 'Звіт надіслано');
+    logRun_(ss, 'FINISH', 'OK', 'Pipeline завершено');
+  } catch (err) {
+    logRun_(ss, 'ERROR', 'FAIL', String(err));
+    throw err;
   } finally { lock.releaseLock(); }
 }
 
@@ -65,16 +77,21 @@ function analyze_(fresh, history) {
   const endpoint = (props.getProperty('DEEPSEEK_BASE_URL') || 'https://openrouter.ai/api/v1').replace(/\/$/, '') + '/chat/completions';
   const response = UrlFetchApp.fetch(endpoint, { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + key, 'HTTP-Referer': SpreadsheetApp.getActive().getUrl(), 'X-Title': 'AI News Intelligence Agent' }, payload: JSON.stringify({ model: props.getProperty('DEEPSEEK_MODEL') || 'deepseek/deepseek-v4-flash', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: ANALYSIS_PROMPT_ }, { role: 'user', content: prompt }] }), muteHttpExceptions: true });
   if (response.getResponseCode() >= 300) throw new Error('DeepSeek API error: ' + response.getContentText());
-  return JSON.parse(JSON.parse(response.getContentText()).choices[0].message.content);
+  const body = JSON.parse(response.getContentText());
+  const content = body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
+  if (!content) throw new Error('DeepSeek returned no message content: ' + response.getContentText());
+  return parseModelJson_(content);
 }
 
 function writeAnalysis_(ss, a) {
   const now = new Date(), analysis = ss.getSheetByName(SHEETS.ANALYSIS), metrics = ss.getSheetByName(SHEETS.METRICS);
   analysis.appendRow([now, a.executive_summary, a.direction, a.confidence, (a.risks || []).join('\n'), (a.watch_next || []).join('\n'), JSON.stringify(a)]);
   (a.themes || []).forEach(t => metrics.appendRow([now, t.name, t.score, t.evidence]));
-  const data = metrics.getDataRange();
-  const charts = metrics.getCharts(); charts.forEach(c => metrics.removeChart(c));
-  if (data.getNumRows() > 1) metrics.insertChart(metrics.newChart().setChartType(Charts.ChartType.LINE).addRange(data).setPosition(2, 6, 0, 0).setOption('title', 'Динаміка тем ШІ').setOption('legend', { position: 'bottom' }).build());
+  try {
+    const data = metrics.getDataRange();
+    const charts = metrics.getCharts(); charts.forEach(c => metrics.removeChart(c));
+    if (data.getNumRows() > 1) metrics.insertChart(metrics.newChart().setChartType(Charts.ChartType.LINE).addRange(metrics.getRange(1, 1, data.getNumRows(), 3)).setPosition(2, 6, 0, 0).setOption('title', 'Динаміка тем ШІ').setOption('legend', { position: 'bottom' }).build());
+  } catch (err) { console.warn('Chart failed, analysis was saved: ' + err); }
 }
 
 function sendReport_(a, fresh) {
@@ -87,6 +104,8 @@ function sendReport_(a, fresh) {
 
 function readHistory_(ss, limit) { const s = ss.getSheetByName(SHEETS.ANALYSIS); if (s.getLastRow() < 2) return []; return s.getRange(Math.max(2, s.getLastRow() - limit + 1), 1, Math.min(limit, s.getLastRow() - 1), 3).getValues(); }
 function ensureSheet_(ss, name, headers) { const s = ss.getSheetByName(name) || ss.insertSheet(name); if (s.getLastRow() === 0) s.appendRow(headers); }
+function logRun_(ss, stage, status, details) { const sheet = ss.getSheetByName(SHEETS.LOG) || ss.insertSheet(SHEETS.LOG); if (sheet.getLastRow() === 0) sheet.appendRow(['Time', 'Stage', 'Status', 'Details']); sheet.appendRow([new Date(), stage, status, details]); }
+function parseModelJson_(content) { const cleaned = String(content).replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim(); try { return JSON.parse(cleaned); } catch (err) { throw new Error('DeepSeek returned invalid JSON: ' + cleaned.slice(0, 500)); } }
 function text_(node, names) { for (const name of names) { const child = node.getChild(name); if (child) return child.getText(); } return ''; }
 function escape_(v) { return String(v || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 const ANALYSIS_PROMPT_ = 'Ти є старшим аналітиком ринку штучного інтелекту. Працюй українською, відділяй факти від прогнозів і не вигадуй деталей. Проаналізуй нові матеріали у контексті історії попередніх випусків. Поверни лише JSON з полями executive_summary, direction, confidence, themes (name, score, evidence), items (title, source, url, importance, summary, implications, trend), risks, watch_next. Усі оцінки від 0 до 100.';
