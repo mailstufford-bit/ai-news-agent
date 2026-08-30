@@ -1,0 +1,5 @@
+.clasp.json
+*.local.json
+credentials*.json
+.env
+.DS_Store

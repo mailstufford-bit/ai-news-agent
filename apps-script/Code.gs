@@ -1,0 +1,92 @@
+const SHEETS = { NEWS: 'News', ANALYSIS: 'Analysis', METRICS: 'Metrics' };
+const SOURCES = [
+  ['Google AI', 'https://blog.google/technology/ai/rss/'],
+  ['OpenAI', 'https://openai.com/news/rss.xml'],
+  ['Anthropic', 'https://www.anthropic.com/rss.xml'],
+  ['DeepMind', 'https://deepmind.google/blog/rss.xml'],
+  ['MIT Technology Review AI', 'https://www.technologyreview.com/topic/artificial-intelligence/feed/'],
+  ['TechCrunch AI', 'https://techcrunch.com/category/artificial-intelligence/feed/'],
+  ['VentureBeat AI', 'https://venturebeat.com/category/ai/feed/'],
+  ['Hugging Face', 'https://huggingface.co/blog/feed.xml']
+];
+
+function setup() {
+  const ss = SpreadsheetApp.getActive();
+  ensureSheet_(ss, SHEETS.NEWS, ['Collected At', 'Published At', 'Source', 'Title', 'URL', 'Description']);
+  ensureSheet_(ss, SHEETS.ANALYSIS, ['Run At', 'Summary', 'Direction', 'Confidence', 'Risks', 'Watch Next', 'Raw JSON']);
+  ensureSheet_(ss, SHEETS.METRICS, ['Run At', 'Theme', 'Score', 'Evidence']);
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  [8, 14, 20].forEach(hour => ScriptApp.newTrigger('runAgent').timeBased().atHour(hour).everyDays(1).create());
+}
+
+function runAgent() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.getActive();
+    const fresh = collectNews_(ss);
+    if (!fresh.length) return;
+    const history = readHistory_(ss, 20);
+    const analysis = analyze_(fresh, history);
+    writeAnalysis_(ss, analysis);
+    sendReport_(analysis, fresh);
+  } finally { lock.releaseLock(); }
+}
+
+function collectNews_(ss) {
+  const sheet = ss.getSheetByName(SHEETS.NEWS);
+  const known = new Set(sheet.getLastRow() > 1 ? sheet.getRange(2, 5, sheet.getLastRow() - 1, 1).getValues().flat() : []);
+  const output = [];
+  SOURCES.forEach(([source, url]) => {
+    try {
+      const response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+      if (response.getResponseCode() >= 300) throw new Error('HTTP ' + response.getResponseCode());
+      const xml = response.getContentText();
+      const doc = XmlService.parse(xml);
+      const root = doc.getRootElement();
+      const nodes = root.getName() === 'feed' ? root.getChildren('entry', root.getNamespace()) : root.getChild('channel').getChildren('item');
+      nodes.slice(0, 12).forEach(node => {
+        const title = text_(node, ['title']);
+        const link = root.getName() === 'feed' ? (node.getChild('link', root.getNamespace()) || {}).getAttribute?.('href')?.getValue?.() : text_(node, ['link']);
+        const description = text_(node, ['description', 'summary', 'content']).replace(/<[^>]+>/g, '').slice(0, 1800);
+        const published = text_(node, ['pubDate', 'published', 'updated']);
+        if (link && title && !known.has(link)) { known.add(link); output.push({ source, title, url: link, description, published }); }
+      });
+    } catch (err) { console.warn('RSS failed: ' + source + ': ' + err); }
+  });
+  if (output.length) ss.getSheetByName(SHEETS.NEWS).getRange(sheet.getLastRow() + 1, 1, output.length, 6).setValues(output.map(n => [new Date(), n.published, n.source, n.title, n.url, n.description]));
+  return output;
+}
+
+function analyze_(fresh, history) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('OPENAI_API_KEY');
+  if (!key) throw new Error('OPENAI_API_KEY is not configured');
+  const prompt = 'НОВІ МАТЕРІАЛИ:\n' + JSON.stringify(fresh) + '\n\nІСТОРІЯ ПОПЕРЕДНІХ ВИПУСКІВ:\n' + JSON.stringify(history);
+  const response = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + key }, payload: JSON.stringify({ model: props.getProperty('OPENAI_MODEL') || 'gpt-4o-mini', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: ANALYSIS_PROMPT_ }, { role: 'user', content: prompt }] }), muteHttpExceptions: true });
+  if (response.getResponseCode() >= 300) throw new Error('OpenAI API error: ' + response.getContentText());
+  return JSON.parse(JSON.parse(response.getContentText()).choices[0].message.content);
+}
+
+function writeAnalysis_(ss, a) {
+  const now = new Date(), analysis = ss.getSheetByName(SHEETS.ANALYSIS), metrics = ss.getSheetByName(SHEETS.METRICS);
+  analysis.appendRow([now, a.executive_summary, a.direction, a.confidence, (a.risks || []).join('\n'), (a.watch_next || []).join('\n'), JSON.stringify(a)]);
+  (a.themes || []).forEach(t => metrics.appendRow([now, t.name, t.score, t.evidence]));
+  const data = metrics.getDataRange();
+  const charts = metrics.getCharts(); charts.forEach(c => metrics.removeChart(c));
+  if (data.getNumRows() > 1) metrics.insertChart(metrics.newChart().setChartType(Charts.ChartType.LINE).addRange(data).setPosition(2, 6, 0, 0).setOption('title', 'Динаміка тем ШІ').setOption('legend', { position: 'bottom' }).build());
+}
+
+function sendReport_(a, fresh) {
+  const email = PropertiesService.getScriptProperties().getProperty('RECIPIENT_EMAIL');
+  if (!email) throw new Error('RECIPIENT_EMAIL is not configured');
+  const rows = (a.items || fresh.slice(0, 10)).map(i => '<tr><td><a href="' + escape_(i.url) + '">' + escape_(i.title) + '</a><br><small>' + escape_(i.source) + '</small></td><td>' + escape_(i.summary || i.description || '') + '</td><td>' + (i.importance || '-') + '</td></tr>').join('');
+  const html = '<h1>AI News Intelligence</h1><p><b>Короткий огляд:</b> ' + escape_(a.executive_summary) + '</p><p><b>Висновок:</b> ' + escape_(a.direction) + '</p><p>Впевненість: <b>' + a.confidence + '/100</b></p><h2>Ключові новини</h2><table border="1" cellpadding="6" cellspacing="0"><tr><th>Новина</th><th>Суть</th><th>Важливість</th></tr>' + rows + '</table><h2>Ризики</h2><p>' + escape_((a.risks || []).join(' • ')) + '</p><h2>Відстежувати далі</h2><p>' + escape_((a.watch_next || []).join(' • ')) + '</p><p><a href="' + SpreadsheetApp.getActive().getUrl() + '">Відкрити таблицю з метриками та графіком</a></p>';
+  MailApp.sendEmail({ to: email, subject: 'AI News Intelligence: ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'), htmlBody: html, body: a.executive_summary + '\n\n' + a.direction });
+}
+
+function readHistory_(ss, limit) { const s = ss.getSheetByName(SHEETS.ANALYSIS); if (s.getLastRow() < 2) return []; return s.getRange(Math.max(2, s.getLastRow() - limit + 1), 1, Math.min(limit, s.getLastRow() - 1), 3).getValues(); }
+function ensureSheet_(ss, name, headers) { const s = ss.getSheetByName(name) || ss.insertSheet(name); if (s.getLastRow() === 0) s.appendRow(headers); }
+function text_(node, names) { for (const name of names) { const child = node.getChild(name); if (child) return child.getText(); } return ''; }
+function escape_(v) { return String(v || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+const ANALYSIS_PROMPT_ = 'Ти є старшим аналітиком ринку штучного інтелекту. Працюй українською, відділяй факти від прогнозів і не вигадуй деталей. Проаналізуй нові матеріали у контексті історії попередніх випусків. Поверни лише JSON з полями executive_summary, direction, confidence, themes (name, score, evidence), items (title, source, url, importance, summary, implications, trend), risks, watch_next. Усі оцінки від 0 до 100.';
