@@ -2,7 +2,6 @@ const SHEETS = { NEWS: 'News', ANALYSIS: 'Analysis', METRICS: 'Metrics' };
 const SOURCES = [
   ['Google AI', 'https://blog.google/technology/ai/rss/'],
   ['OpenAI', 'https://openai.com/news/rss.xml'],
-  ['Anthropic', 'https://www.anthropic.com/rss.xml'],
   ['DeepMind', 'https://deepmind.google/blog/rss.xml'],
   ['MIT Technology Review AI', 'https://www.technologyreview.com/topic/artificial-intelligence/feed/'],
   ['TechCrunch AI', 'https://techcrunch.com/category/artificial-intelligence/feed/'],
@@ -64,7 +63,7 @@ function analyze_(fresh, history) {
   if (!key) throw new Error('DEEPSEEK_API_KEY is not configured');
   const prompt = 'НОВІ МАТЕРІАЛИ:\n' + JSON.stringify(fresh) + '\n\nІСТОРІЯ ПОПЕРЕДНІХ ВИПУСКІВ (використай її для порівняння тем, повторюваних сигналів і зміни прогнозу):\n' + JSON.stringify(history);
   const endpoint = (props.getProperty('DEEPSEEK_BASE_URL') || 'https://openrouter.ai/api/v1').replace(/\/$/, '') + '/chat/completions';
-  const response = UrlFetchApp.fetch(endpoint, { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + key, 'HTTP-Referer': SpreadsheetApp.getActive().getUrl(), 'X-Title': 'AI News Intelligence Agent' }, payload: JSON.stringify({ model: props.getProperty('DEEPSEEK_MODEL') || 'deepseek/deepseek-v4-flash:free', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: ANALYSIS_PROMPT_ }, { role: 'user', content: prompt }] }), muteHttpExceptions: true });
+  const response = UrlFetchApp.fetch(endpoint, { method: 'post', contentType: 'application/json', headers: { Authorization: 'Bearer ' + key, 'HTTP-Referer': SpreadsheetApp.getActive().getUrl(), 'X-Title': 'AI News Intelligence Agent' }, payload: JSON.stringify({ model: props.getProperty('DEEPSEEK_MODEL') || 'deepseek/deepseek-v4-flash', temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: ANALYSIS_PROMPT_ }, { role: 'user', content: prompt }] }), muteHttpExceptions: true });
   if (response.getResponseCode() >= 300) throw new Error('DeepSeek API error: ' + response.getContentText());
   return JSON.parse(JSON.parse(response.getContentText()).choices[0].message.content);
 }

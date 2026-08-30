@@ -15,6 +15,7 @@ class ProjectTest(unittest.TestCase):
         code = (ROOT / "apps-script" / "Code.gs").read_text(encoding="utf-8")
         for name in ("setup", "runAgent", "collectNews_", "analyze_", "sendReport_"):
             self.assertIn("function " + name, code)
+        self.assertIn("deepseek/deepseek-v4-flash", code)
 
 
 if __name__ == "__main__":

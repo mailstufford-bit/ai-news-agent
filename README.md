@@ -18,7 +18,7 @@
 3. У `Project Settings > Script properties` додайте:
    - `RECIPIENT_EMAIL` — адреса отримувача.
    - `DEEPSEEK_API_KEY` — ключ провайдера DeepSeek/OpenRouter.
-   - `DEEPSEEK_MODEL` — необов'язково, за замовчуванням `deepseek/deepseek-v4-flash:free`.
+   - `DEEPSEEK_MODEL` — необов'язково, за замовчуванням `deepseek/deepseek-v4-flash`.
    - `DEEPSEEK_BASE_URL` — необов'язково, за замовчуванням `https://openrouter.ai/api/v1`.
    - `TIMEZONE` — необов'язково, за замовчуванням `Europe/Kyiv`.
 4. Запустіть функцію `setup` один раз і надайте дозволи.
@@ -33,7 +33,7 @@
 ## Важливі обмеження
 
 - Аналіз залежить від якості RSS-анотацій і доступності повного тексту; агент не обходить paywall.
-- Доступність free-маршруту, ліміти та стабільність моделі залежать від провайдера OpenRouter; за потреби можна вказати інший OpenAI-сумісний endpoint.
+- OpenRouter повідомив, що free-маршрут `deepseek/deepseek-v4-flash:free` недоступний; використовується платний slug `deepseek/deepseek-v4-flash`.
 - Не зберігайте API-ключ у коді або таблиці.
 
 ## Локальна перевірка
